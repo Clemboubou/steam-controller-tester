@@ -1,9 +1,9 @@
-// Testeur Steam Controller (2026) : décode les rapports relayés par server.mjs.
-// Format d'après SDL : src/joystick/hidapi/SDL_hidapi_steam_triton.c et steam/controller_structs.h.
+// Steam Controller (2026) tester: decodes the controller's HID reports (WebHID or server.mjs bridge).
+// Format taken from SDL: src/joystick/hidapi/SDL_hidapi_steam_triton.c and steam/controller_structs.h.
 
 "use strict";
 
-// ---------- Boutons (masque 32 bits, TritonButtons dans SDL) ----------
+// ---------- Buttons (32-bit mask, TritonButtons in SDL) ----------
 
 const B = {
   A: 0x00000001, B: 0x00000002, X: 0x00000004, Y: 0x00000008,
@@ -17,21 +17,21 @@ const B = {
 };
 const BIT_NAMES = Object.entries(B);
 
-// ---------- État courant ----------
+// ---------- Current state ----------
 
 const st = {
   buttons: 0,
   lt: 0, rt: 0,
   lx: 0, ly: 0, rx: 0, ry: 0,
   lpx: 0.5, lpy: 0.5, lpp: 0, rpx: 0.5, rpy: 0.5, rpp: 0,
-  gyro: [0, 0, 0], // °/s, axes SDL (tangage, lacet, roulis)
+  gyro: [0, 0, 0], // °/s, SDL axes (pitch, yaw, roll)
   accel: [0, 0, 0], // g
   battery: null,
   seq: 0,
 };
 
-let connected = false; // pont WebSocket
-let active = false; // manette qui envoie son état
+let connected = false; // WebSocket bridge
+let active = false; // controller is sending its state
 let lastStateAt = -Infinity;
 let primarySlot = null;
 let stateCount = 0;
@@ -40,7 +40,7 @@ const lastHex = new Map();
 let devicesInfo = [];
 let steamOpen = false;
 
-// ---------- Décodage ----------
+// ---------- Decoding ----------
 
 function decode(slot, id, dv) {
   if (id === 0x42 || id === 0x45 || id === 0x47) {
@@ -55,11 +55,11 @@ function decode(slot, id, dv) {
     st.lt = Math.max(0, dv.getInt16(5, true)) / 32767;
     st.rt = Math.max(0, dv.getInt16(7, true)) / 32767;
     st.lx = dv.getInt16(9, true) / 32768;
-    st.ly = -dv.getInt16(11, true) / 32768; // vers le bas = positif, comme l'API Gamepad
+    st.ly = -dv.getInt16(11, true) / 32768; // down = positive, like the Gamepad API
     st.rx = dv.getInt16(13, true) / 32768;
     st.ry = -dv.getInt16(15, true) / 32768;
 
-    const o = id === 0x47 ? 19 : 17; // 0x47 ajoute un horodatage des pavés
+    const o = id === 0x47 ? 19 : 17; // 0x47 adds a trackpad timestamp
     st.lpx = dv.getInt16(o, true) / 65536 + 0.5;
     st.lpy = -dv.getInt16(o + 2, true) / 65536 + 0.5;
     st.lpp = dv.getUint16(o + 4, true) / 32768;
@@ -78,10 +78,38 @@ function decode(slot, id, dv) {
   }
 }
 
-// ---------- Connexion au pont ----------
+// ---------- Connection ----------
+// Two ways to reach the controller:
+//  - "webhid": the page talks to the controller directly (Chrome, Edge, Opera on desktop);
+//  - "bridge": the page is served by server.mjs, which reads the controller with node-hid
+//    (any browser, Firefox included).
+
+const VALVE = 0x28de;
+// 0x1302 USB-C cable, 0x1303 Bluetooth, 0x1304 Puck, 0x1305 Nereid dongle
+const TRITON_PIDS = [0x1302, 0x1303, 0x1304, 0x1305];
+const STATE_IDS = [0x42, 0x45, 0x47];
+const params = new URLSearchParams(location.search);
+const isLocalHost = ["127.0.0.1", "localhost"].includes(location.hostname);
+let mode = params.has("demo")
+  ? "demo"
+  : isLocalHost && !params.has("webhid")
+    ? "bridge"
+    : "hid" in navigator
+      ? "webhid"
+      : "unsupported";
+
+function record(slot, id, dv) {
+  const bytes = new Uint8Array(dv.byteLength + 1);
+  bytes[0] = id;
+  bytes.set(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength), 1);
+  lastHex.set(`${slot}:${id}`, { slot, id, bytes, at: performance.now() });
+  decode(slot, id, dv);
+}
+
+// ----- Bridge (server.mjs) -----
 
 let ws = null;
-function connect() {
+function connectBridge() {
   ws = new WebSocket(`ws://${location.host}/ws`);
   ws.binaryType = "arraybuffer";
   ws.onopen = () => {
@@ -89,7 +117,7 @@ function connect() {
   };
   ws.onclose = () => {
     connected = false;
-    setTimeout(connect, 1500);
+    setTimeout(connectBridge, 1500);
   };
   ws.onmessage = (ev) => {
     if (typeof ev.data === "string") {
@@ -102,17 +130,158 @@ function connect() {
     }
     const u8 = new Uint8Array(ev.data);
     if (u8.length < 2) return;
-    const slot = u8[0], id = u8[1];
-    lastHex.set(`${slot}:${id}`, { slot, id, bytes: u8.subarray(1), at: performance.now() });
-    decode(slot, id, new DataView(ev.data, 2));
+    record(u8[0], u8[1], new DataView(ev.data, 2));
   };
 }
 
-function send(obj) {
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+// ----- WebHID (same protocol as server.mjs, from SDL) -----
+
+const hidDevs = new Map(); // HIDDevice -> { slot, active, lastState, err, busy }
+let nextHidSlot = 1;
+
+const u16 = (v) => [v & 0xff, (v >> 8) & 0xff];
+const i8 = (v) => (v < 0 ? 256 + v : v) & 0xff;
+const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v) || 0)));
+
+function isUsable(d) {
+  return (
+    d.vendorId === VALVE &&
+    TRITON_PIDS.includes(d.productId) &&
+    d.collections.some((c) => c.usagePage === 0xff00 && c.usage !== 0x0002) // skip the Puck's pogo-pin interface
+  );
 }
 
-// ---------- Onglets ----------
+// Windows wants reports of exactly the declared length: pad to the descriptor's size.
+function fit(device, kind, id, bytes) {
+  let n = null;
+  for (const c of device.collections) {
+    for (const r of c[kind] || []) {
+      if (r.reportId === id) n = Math.ceil(r.items.reduce((s, it) => s + it.reportSize * it.reportCount, 0) / 8);
+    }
+  }
+  const out = new Uint8Array(n ?? bytes.length);
+  out.set(bytes.slice(0, out.length));
+  return out;
+}
+
+// ID_SET_SETTINGS_VALUES (0x87): lizard mode off (setting 9 = 0), raw IMU on (setting 48 = 0x18).
+const SETTINGS = [0x87, 6, 9, 0, 0, 48, 0x18, 0];
+
+async function hidHeartbeat(device, e) {
+  if (e.busy || !device.opened) return;
+  e.busy = true;
+  try {
+    await device.sendFeatureReport(1, fit(device, "featureReports", 1, SETTINGS));
+    e.err = null;
+  } catch {
+    e.err = "silent"; // expected on a Puck slot with no paired controller
+  }
+  e.busy = false;
+}
+
+async function openHid(device) {
+  if (hidDevs.has(device) || !isUsable(device)) return;
+  const e = { slot: nextHidSlot++, active: false, lastState: 0, err: null, busy: false };
+  hidDevs.set(device, e);
+  try {
+    if (!device.opened) await device.open();
+  } catch {
+    e.err = "busy";
+    return;
+  }
+  device.addEventListener("inputreport", (ev) => {
+    const id = ev.reportId;
+    if (STATE_IDS.includes(id)) {
+      e.active = true;
+      e.lastState = performance.now();
+    } else if ((id === 0x79 || id === 0x46) && ev.data.byteLength) {
+      const state = ev.data.getUint8(0);
+      if (state === 2) {
+        e.active = true;
+        hidHeartbeat(device, e);
+      } else if (state === 1) e.active = false;
+    }
+    record(e.slot, id, ev.data);
+  });
+  hidHeartbeat(device, e);
+}
+
+function hidActive() {
+  const now = performance.now();
+  return [...hidDevs].filter(([, e]) => e.active && now - e.lastState < 1500);
+}
+
+function hidWrite(id, payload) {
+  for (const [device, e] of hidActive()) {
+    device.sendReport(id, fit(device, "outputReports", id, payload)).catch(() => (e.err = "write refused"));
+  }
+}
+
+// The controller stops rumbling after ~50 ms, so it is resent every 40 ms (like SDL).
+let hidRumble = { low: 0, high: 0, until: 0 };
+const rumblePayload = (low, high) => [0, ...u16(0), ...u16(low), 0, ...u16(high), 0];
+
+function hidCommand(msg) {
+  const side = clampInt(msg.side ?? 3, 1, 3);
+  switch (msg.type) {
+    case "rumble":
+      hidRumble = { low: clampInt(msg.low, 0, 65535), high: clampInt(msg.high, 0, 65535), until: performance.now() + clampInt(msg.ms ?? 600, 0, 5000) };
+      hidWrite(0x80, rumblePayload(hidRumble.low, hidRumble.high));
+      break;
+    case "stop":
+      hidRumble = { low: 0, high: 0, until: 0 };
+      hidWrite(0x80, rumblePayload(0, 0));
+      break;
+    case "command": // side, command (1 tick, 2 click), gain dB
+      hidWrite(0x82, [side, clampInt(msg.command, 0, 7), i8(clampInt(msg.gain ?? 0, -24, 6))]);
+      break;
+    case "pulse": // side, on µs, off µs, repeat count
+      hidWrite(0x81, [side, ...u16(clampInt(msg.on ?? 2000, 0, 65535)), ...u16(clampInt(msg.off ?? 8000, 0, 65535)), ...u16(clampInt(msg.repeat ?? 20, 0, 1000))]);
+      break;
+    case "tone": // side, gain dB, frequency, duration ms, LFO frequency, LFO depth
+      hidWrite(0x83, [side, i8(clampInt(msg.gain ?? 0, -24, 6)), ...u16(clampInt(msg.freq ?? 200, 20, 1000)), ...u16(clampInt(msg.ms ?? 300, 0, 3000)), ...u16(clampInt(msg.lfo ?? 0, 0, 100)), clampInt(msg.depth ?? 0, 0, 100)]);
+      break;
+  }
+}
+
+function startWebHid() {
+  connected = true;
+  navigator.hid.getDevices().then((list) => list.forEach(openHid));
+  navigator.hid.addEventListener("connect", (ev) => openHid(ev.device));
+  navigator.hid.addEventListener("disconnect", (ev) => hidDevs.delete(ev.device));
+  setInterval(() => hidDevs.forEach((e, d) => hidHeartbeat(d, e)), 2000);
+  setInterval(() => {
+    if (!hidRumble.low && !hidRumble.high) return;
+    if (performance.now() > hidRumble.until) hidCommand({ type: "stop" });
+    else hidWrite(0x80, rumblePayload(hidRumble.low, hidRumble.high));
+  }, 40);
+  setInterval(() => {
+    const now = performance.now();
+    devicesInfo = [...hidDevs].map(([d, e]) => ({
+      slot: e.slot,
+      pid: d.productId,
+      iface: d.collections.map((c) => c.usagePage.toString(16)).join("/"),
+      active: e.active && now - e.lastState < 1500,
+      err: e.err,
+    }));
+  }, 500);
+  $("connectBtn").addEventListener("click", async () => {
+    try {
+      const picked = await navigator.hid.requestDevice({
+        filters: TRITON_PIDS.map((productId) => ({ vendorId: VALVE, productId })),
+        exclusionFilters: [{ vendorId: VALVE, productId: 0x1304, usagePage: 0xff00, usage: 0x0002 }],
+      });
+      picked.forEach(openHid);
+    } catch {}
+  });
+}
+
+function send(obj) {
+  if (mode === "webhid") hidCommand(obj);
+  else if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+}
+
+// ---------- Tabs ----------
 
 let tab = "buttons";
 document.querySelectorAll(".tab").forEach((b) =>
@@ -124,7 +293,7 @@ document.querySelectorAll(".tab").forEach((b) =>
   })
 );
 
-// ---------- Schéma de la manette ----------
+// ---------- Controller diagram ----------
 
 const NS = "http://www.w3.org/2000/svg";
 const ov = {};
@@ -155,7 +324,7 @@ async function buildController() {
   const circle = (cx, cy, r) => ({ tag: "circle", a: { cx, cy, r } });
   const rect = (x, y, width, height, rx) => ({ tag: "rect", a: { x, y, width, height, rx } });
 
-  // Coordonnées relevées sur les zones « AREA_* » du dessin.
+  // Coordinates taken from the drawing's AREA_* zones.
   key("A", circle(561, 149.4, 21), "A");
   key("B", circle(597.2, 110.7, 21), "B");
   key("X", circle(521.8, 107.5, 20.5), "X");
@@ -169,7 +338,7 @@ async function buildController() {
   key("LEFT", rect(77, 89, 34, 33, 6));
   key("RIGHT", rect(144, 89, 34, 33, 6));
 
-  // Boutons arrière (L4/L5/R4/R5), dessinés sur les poignées.
+  // Back buttons (L4/L5/R4/R5), drawn on the grips.
   const paddle = (name, cx, cy) => {
     ov[name] = mk("rect", { class: "paddle", x: cx - 24, y: cy - 15, width: 48, height: 30, rx: 9 }, g);
     mk("text", { class: "lbl", x: cx, y: cy }, g).textContent = name;
@@ -179,7 +348,7 @@ async function buildController() {
   paddle("R4", 598, 292);
   paddle("R5", 593, 378);
 
-  // Sticks : chapeau mobile + anneau de toucher.
+  // Sticks: moving cap + touch ring.
   const stick = (name, cx, cy) => {
     const grp = mk("g", {}, g);
     ov[name + "cap"] = mk("circle", { class: "cap", cx, cy, r: 30 }, grp);
@@ -189,7 +358,7 @@ async function buildController() {
   stick("LS", 241.9, 152.6);
   stick("RS", 447.3, 152.4);
 
-  // Point de contact sur les pavés.
+  // Touch point on the trackpads.
   ov.LT_dot = mk("circle", { class: "touch", cx: 0, cy: 0, r: 7 }, g);
   ov.RT_dot = mk("circle", { class: "touch", cx: 0, cy: 0, r: 7 }, g);
 
@@ -201,7 +370,7 @@ function on(mask) {
 }
 
 function mixTrigger(v) {
-  // Gris (#3d4148) vers l'accent (#3fb6e8) selon l'appui.
+  // Grey (#3d4148) to accent (#3fb6e8) depending on pressure.
   const a = [61, 65, 72], b = [63, 182, 232];
   return `rgb(${a.map((x, i) => Math.round(x + (b[i] - x) * v)).join(",")})`;
 }
@@ -234,7 +403,7 @@ function drawController() {
   ov.LSring.classList.toggle("on", on(B.LSTICK_TOUCH));
   ov.RSring.classList.toggle("on", on(B.RSTICK_TOUCH));
 
-  // Pavés : zones relevées (LPAD 133→287 × 213→370, RPAD 401→554 × 214→371).
+  // Trackpads: measured zones (LPAD 133→287 × 213→370, RPAD 401→554 × 214→371).
   const dot = (el, touch, x, y, p, x0, y0, w, h) => {
     el.classList.toggle("on", touch);
     el.setAttribute("cx", (x0 + 14 + x * (w - 28)).toFixed(1));
@@ -246,8 +415,8 @@ function drawController() {
 
   setBar("mL2", st.lt);
   setBar("mR2", st.rt);
-  $("vL2").textContent = `${Math.round(st.lt * 100)} %`;
-  $("vR2").textContent = `${Math.round(st.rt * 100)} %`;
+  $("vL2").textContent = `${Math.round(st.lt * 100)}%`;
+  $("vR2").textContent = `${Math.round(st.rt * 100)}%`;
 }
 
 const $ = (id) => document.getElementById(id);
@@ -273,7 +442,7 @@ function drawDrift(side) {
   while (tr.length && now - tr[0].t > 2000) tr.shift();
 
   ctx.clearRect(0, 0, W, W);
-  // Repères : 5 % et 10 % (zone morte habituelle).
+  // Guides: 5% and 10% (typical deadzone).
   ctx.strokeStyle = "#2c2f34";
   ctx.lineWidth = 1;
   for (const r of [0.05, 0.1, 0.5, 1]) {
@@ -300,20 +469,20 @@ function drawDrift(side) {
   ctx.arc(P(x), P(y), 7, 0, Math.PI * 2);
   ctx.fill();
 
-  // Verdict : écart maximal au repos sur 2 s, pouce levé (capteur capacitif).
+  // Verdict: max offset at rest over 2 s, thumb off (capacitive sensor).
   const v = $(`drift${side}v`);
   const rest = tr.filter((p) => !p.touching);
   if (touching) {
-    v.textContent = "Lâche le stick";
+    v.textContent = "Let go of the stick";
     v.className = "verdict";
   } else if (rest.length > 20) {
     const m = Math.max(...rest.map((p) => Math.hypot(p.x, p.y))) * 100;
-    v.textContent = `${m.toFixed(1)} % · ${m < 5 ? "aucun drift" : m < 10 ? "léger" : "drift"}`;
+    v.textContent = `${m.toFixed(1)}% · ${m < 5 ? "no drift" : m < 10 ? "slight" : "drift"}`;
     v.className = `verdict ${m < 5 ? "ok" : m < 10 ? "mid" : "bad"}`;
   }
 }
 
-// ---------- Pavés tactiles ----------
+// ---------- Trackpads ----------
 
 const padTrails = { L: [], R: [] };
 
@@ -360,7 +529,7 @@ function drawPad(side) {
   }
   setBar(`p${side}`, p);
   const v = $(`tp${side}v`);
-  v.textContent = click ? "Clic" : touch ? `${Math.round(p * 100)} %` : "—";
+  v.textContent = click ? "Click" : touch ? `${Math.round(p * 100)}%` : "—";
   v.className = `verdict ${click ? "ok" : ""}`;
 }
 
@@ -374,7 +543,7 @@ function stepGyro() {
   const now = performance.now();
   const dt = Math.min(0.1, (now - lastGyroT) / 1000);
   lastGyroT = now;
-  const dz = (v) => (Math.abs(v) < 0.6 ? 0 : v); // petite zone morte contre la dérive
+  const dz = (v) => (Math.abs(v) < 0.6 ? 0 : v); // small deadzone against drift
   orient.pitch += dz(st.gyro[0]) * dt;
   orient.yaw += dz(st.gyro[1]) * dt;
   orient.roll += dz(st.gyro[2]) * dt;
@@ -395,7 +564,7 @@ function drawGyro() {
 // ---------- Vibration ----------
 
 for (const id of ["rLow", "rHigh"]) {
-  $(id).addEventListener("input", () => ($(id + "V").textContent = `${$(id).value} %`));
+  $(id).addEventListener("input", () => ($(id + "V").textContent = `${$(id).value}%`));
 }
 $("rumbleGo").addEventListener("click", () =>
   send({ type: "rumble", low: Math.round(($("rLow").value / 100) * 65535), high: Math.round(($("rHigh").value / 100) * 65535), ms: 1000 })
@@ -413,53 +582,64 @@ document.querySelectorAll("[data-h]").forEach((b) =>
 );
 window.addEventListener("blur", () => send({ type: "stop" }));
 
-// ---------- Données brutes ----------
+// ---------- Raw data ----------
 
 const PID = { 0x1302: "USB-C", 0x1303: "Bluetooth", 0x1304: "Puck", 0x1305: "Dongle" };
 
 function drawRaw() {
   const tb = document.querySelector("#devTable tbody");
   tb.innerHTML = devicesInfo
-    .map((d) => `<tr><td>${d.slot}</td><td>0x${d.pid.toString(16)} · ${PID[d.pid] || "?"}</td><td>${d.iface}</td><td>${d.active ? "manette" : d.err || "ouvert"}</td></tr>`)
-    .join("") || `<tr><td colspan="4" class="muted">Aucune interface Valve trouvée</td></tr>`;
-  $("rateLine").textContent = active ? `${rate} rapports/s · séquence ${st.seq}` : "—";
+    .map((d) => `<tr><td>${d.slot}</td><td>0x${d.pid.toString(16)} · ${PID[d.pid] || "?"}</td><td>${d.iface}</td><td>${d.active ? "controller" : d.err || "open"}</td></tr>`)
+    .join("") || `<tr><td colspan="4" class="muted">No Valve interface found</td></tr>`;
+  $("rateLine").textContent = active ? `${rate} reports/s · sequence ${st.seq}` : "—";
   $("bitsLine").textContent = BIT_NAMES.filter(([, m]) => st.buttons & m).map(([n]) => n).join("  ") || "—";
   const now = performance.now();
   $("hexDump").textContent =
     [...lastHex.values()]
       .filter((r) => now - r.at < 5000)
       .sort((a, b) => a.slot - b.slot || a.id - b.id)
-      .map((r) => `#${r.slot} 0x${r.id.toString(16).padStart(2, "0")} (${r.bytes.length} o)  ${[...r.bytes].map((x) => x.toString(16).padStart(2, "0")).join(" ")}`)
+      .map((r) => `#${r.slot} 0x${r.id.toString(16).padStart(2, "0")} (${r.bytes.length} B)  ${[...r.bytes].map((x) => x.toString(16).padStart(2, "0")).join(" ")}`)
       .join("\n") || "—";
 }
 
-// ---------- Statut ----------
+// ---------- Status ----------
 
 function drawStatus() {
   active = performance.now() - lastStateAt < 1500;
   const s = $("status");
   const dev = devicesInfo.find((d) => d.slot === primarySlot);
-  if (!connected) {
+  const ok = connected && mode !== "unsupported";
+  if (mode === "unsupported") {
     s.className = "status off";
-    $("statusText").textContent = "Pont arrêté";
-    $("waitText").textContent = "Relance « Lancer.bat ».";
+    $("statusText").textContent = "Browser not supported";
+    $("waitText").innerHTML =
+      'This browser cannot read the controller. Use Chrome, Edge or Opera on a computer,<br>or the <a href="https://github.com/Clemboubou/steam-controller-tester#run-it-locally-any-browser">local version</a> (works in Firefox).';
+  } else if (!connected) {
+    s.className = "status off";
+    $("statusText").textContent = "Bridge stopped";
+    $("waitText").textContent = "Run Start.bat (or npm start) again.";
   } else if (!active) {
     s.className = "status wait";
-    $("statusText").textContent = "En attente de la manette…";
-    $("waitText").textContent = devicesInfo.length
-      ? "Allume la manette avec le bouton Steam."
-      : "Branche le Puck ou le câble USB-C.";
+    $("statusText").textContent = "Waiting for the controller…";
+    $("waitText").textContent =
+      mode === "webhid" && hidDevs.size === 0
+        ? "Click Connect, then pick your Steam Controller."
+        : devicesInfo.length
+          ? "Turn the controller on with the Steam button."
+          : "Plug in the Puck or the USB-C cable.";
   } else {
     s.className = "status ok";
-    $("statusText").textContent = `Connectée${dev ? " · " + (PID[dev.pid] || "") : ""}`;
+    $("statusText").textContent = `Connected${dev ? " · " + (PID[dev.pid] || "") : ""}`;
   }
-  s.querySelector(".ic").style.setProperty("--i", `url(icons/${!connected ? "triangle-alert" : active ? "gamepad-2" : "loader-circle"}.svg)`);
-  s.querySelector(".ic").classList.toggle("spin", connected && !active);
+  const ic = s.querySelector(".ic");
+  ic.style.setProperty("--i", `url(icons/${!ok ? "triangle-alert" : active ? "gamepad-2" : "loader-circle"}.svg)`);
+  ic.classList.toggle("spin", ok && !active);
   $("waiting").hidden = active;
+  $("connectBtn").hidden = mode !== "webhid" || active;
   $("steamWarn").hidden = !steamOpen || active;
   const bat = $("battery");
   bat.hidden = !active || !st.battery;
-  if (st.battery) bat.querySelector("span").textContent = `${st.battery.level} %${st.battery.state === 2 ? " · en charge" : ""}`;
+  if (st.battery) bat.querySelector("span").textContent = `${st.battery.level}%${st.battery.state === 2 ? " · charging" : ""}`;
 }
 
 setInterval(() => {
@@ -467,7 +647,7 @@ setInterval(() => {
   stateCount = 0;
 }, 1000);
 
-// ---------- Boucle d'affichage ----------
+// ---------- Render loop ----------
 
 function frame() {
   stepGyro();
@@ -480,7 +660,7 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-// ---------- Mode démo (?demo) pour vérifier l'affichage sans manette ----------
+// ---------- Demo mode (?demo) to check the display without a controller ----------
 
 function demo() {
   connected = true;
@@ -508,6 +688,7 @@ function demo() {
 }
 
 buildController();
-if (new URLSearchParams(location.search).has("demo")) demo();
-else connect();
+if (mode === "demo") demo();
+else if (mode === "bridge") connectBridge();
+else if (mode === "webhid") startWebHid();
 requestAnimationFrame(frame);

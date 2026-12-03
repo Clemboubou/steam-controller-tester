@@ -1,42 +1,43 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Testeur Steam Controller</title>
+  <title>Steam Controller Tester</title>
   <link rel="icon" href="icons/gamepad-2.svg" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <nav class="tabs" role="tablist">
-    <button class="tab on" data-tab="buttons"><i class="ic" style="--i:url(icons/gamepad-2.svg)"></i>Boutons et sticks</button>
-    <button class="tab" data-tab="drift"><i class="ic" style="--i:url(icons/crosshair.svg)"></i>Drift du stick</button>
-    <button class="tab" data-tab="pads"><i class="ic" style="--i:url(icons/square-dashed-mouse-pointer.svg)"></i>Pavés tactiles</button>
+    <button class="tab on" data-tab="buttons"><i class="ic" style="--i:url(icons/gamepad-2.svg)"></i>Buttons &amp; sticks</button>
+    <button class="tab" data-tab="drift"><i class="ic" style="--i:url(icons/crosshair.svg)"></i>Stick drift</button>
+    <button class="tab" data-tab="pads"><i class="ic" style="--i:url(icons/square-dashed-mouse-pointer.svg)"></i>Trackpads</button>
     <button class="tab" data-tab="gyro"><i class="ic" style="--i:url(icons/rotate-3d.svg)"></i>Gyroscope</button>
     <button class="tab" data-tab="haptics"><i class="ic" style="--i:url(icons/vibrate.svg)"></i>Vibration</button>
-    <button class="tab" data-tab="raw"><i class="ic" style="--i:url(icons/binary.svg)"></i>Données brutes</button>
+    <button class="tab" data-tab="raw"><i class="ic" style="--i:url(icons/binary.svg)"></i>Raw data</button>
   </nav>
 
   <header>
-    <h1>Tester sa Steam Controller</h1>
+    <h1>Test your Steam Controller</h1>
     <div id="status" class="status wait">
-      <i class="ic spin" style="--i:url(icons/loader-circle.svg)"></i><span id="statusText">En attente de la manette…</span>
+      <i class="ic spin" style="--i:url(icons/loader-circle.svg)"></i><span id="statusText">Waiting for the controller…</span>
     </div>
     <div id="battery" class="chip" hidden><i class="ic" style="--i:url(icons/battery.svg)"></i><span></span></div>
   </header>
 
   <section id="waiting" class="hint">
-    <p id="waitText">Allume la manette avec le bouton Steam.</p>
-    <p id="steamWarn" class="warn" hidden><i class="ic" style="--i:url(icons/triangle-alert.svg)"></i>Steam est ouvert. Si rien ne bouge, ferme Steam complètement.</p>
+    <p id="waitText">Turn the controller on with the Steam button.</p>
+    <p><button id="connectBtn" class="btn primary big" hidden>Connect controller</button></p>
+    <p id="steamWarn" class="warn" hidden><i class="ic" style="--i:url(icons/triangle-alert.svg)"></i>Steam is running. If nothing moves, quit Steam completely.</p>
   </section>
 
   <main>
-    <!-- Boutons et sticks -->
+    <!-- Buttons & sticks -->
     <section class="panel on" id="tab-buttons">
       <div id="pad" class="controller"></div>
       <div class="meters">
-        <div class="meter"><span>L2</span><div class="bar"><b id="mL2"></b></div><em id="vL2">0 %</em></div>
-        <div class="meter"><span>R2</span><div class="bar"><b id="mR2"></b></div><em id="vR2">0 %</em></div>
+        <div class="meter"><span>L2</span><div class="bar"><b id="mL2"></b></div><em id="vL2">0%</em></div>
+        <div class="meter"><span>R2</span><div class="bar"><b id="mR2"></b></div><em id="vR2">0%</em></div>
       </div>
     </section>
 
@@ -45,11 +46,11 @@
       <div class="duo">
         <figure class="drift">
           <canvas id="driftL" width="300" height="300"></canvas>
-          <figcaption><strong>Stick gauche</strong><span id="driftLv" class="verdict">—</span></figcaption>
+          <figcaption><strong>Left stick</strong><span id="driftLv" class="verdict">—</span></figcaption>
         </figure>
         <figure class="drift">
           <canvas id="driftR" width="300" height="300"></canvas>
-          <figcaption><strong>Stick droit</strong><span id="driftRv" class="verdict">—</span></figcaption>
+          <figcaption><strong>Right stick</strong><span id="driftRv" class="verdict">—</span></figcaption>
         </figure>
       </div>
       <div class="row center">
@@ -57,18 +58,18 @@
       </div>
     </section>
 
-    <!-- Pavés tactiles -->
+    <!-- Trackpads -->
     <section class="panel" id="tab-pads">
       <div class="duo">
         <figure class="tp">
           <canvas id="tpL" width="320" height="320"></canvas>
           <div class="bar thin"><b id="pL"></b></div>
-          <figcaption><strong>Pavé gauche</strong><span id="tpLv" class="verdict">—</span></figcaption>
+          <figcaption><strong>Left trackpad</strong><span id="tpLv" class="verdict">—</span></figcaption>
         </figure>
         <figure class="tp">
           <canvas id="tpR" width="320" height="320"></canvas>
           <div class="bar thin"><b id="pR"></b></div>
-          <figcaption><strong>Pavé droit</strong><span id="tpRv" class="verdict">—</span></figcaption>
+          <figcaption><strong>Right trackpad</strong><span id="tpRv" class="verdict">—</span></figcaption>
         </figure>
       </div>
     </section>
@@ -77,59 +78,59 @@
     <section class="panel" id="tab-gyro">
       <div class="scene"><div id="slab" class="slab"><div class="face front"><img src="sc2.svg" alt="" /></div><div class="face back"></div><div class="face top"></div><div class="face bottom"></div><div class="face left"></div><div class="face right"></div></div></div>
       <div class="axes">
-        <div class="axis"><span>Tangage</span><div class="bar mid"><b id="gX"></b></div><em id="gXv">0</em></div>
-        <div class="axis"><span>Lacet</span><div class="bar mid"><b id="gY"></b></div><em id="gYv">0</em></div>
-        <div class="axis"><span>Roulis</span><div class="bar mid"><b id="gZ"></b></div><em id="gZv">0</em></div>
+        <div class="axis"><span>Pitch</span><div class="bar mid"><b id="gX"></b></div><em id="gXv">0</em></div>
+        <div class="axis"><span>Yaw</span><div class="bar mid"><b id="gY"></b></div><em id="gYv">0</em></div>
+        <div class="axis"><span>Roll</span><div class="bar mid"><b id="gZ"></b></div><em id="gZv">0</em></div>
       </div>
-      <div class="row center"><button id="recenter" class="btn">Recentrer</button></div>
+      <div class="row center"><button id="recenter" class="btn">Recenter</button></div>
     </section>
 
     <!-- Vibration -->
     <section class="panel" id="tab-haptics">
       <div class="cards">
         <div class="card">
-          <h2>Vibration</h2>
-          <label class="slider"><span>Gauche</span><input type="range" id="rLow" min="0" max="100" value="60" /><em id="rLowV">60 %</em></label>
-          <label class="slider"><span>Droite</span><input type="range" id="rHigh" min="0" max="100" value="60" /><em id="rHighV">60 %</em></label>
+          <h2>Rumble</h2>
+          <label class="slider"><span>Left</span><input type="range" id="rLow" min="0" max="100" value="60" /><em id="rLowV">60%</em></label>
+          <label class="slider"><span>Right</span><input type="range" id="rHigh" min="0" max="100" value="60" /><em id="rHighV">60%</em></label>
           <div class="row">
-            <button class="btn primary" id="rumbleGo">Vibrer 1 s</button>
-            <button class="btn" id="rumbleStop">Arrêter</button>
+            <button class="btn primary" id="rumbleGo">Rumble 1 s</button>
+            <button class="btn" id="rumbleStop">Stop</button>
           </div>
         </div>
         <div class="card">
-          <h2>Pavés haptiques</h2>
+          <h2>Trackpad haptics</h2>
           <div class="hgrid">
-            <span></span><strong>Gauche</strong><strong>Droite</strong>
-            <span>Tic</span><button class="btn" data-h="tick" data-side="1">Tic</button><button class="btn" data-h="tick" data-side="2">Tic</button>
-            <span>Clic</span><button class="btn" data-h="click" data-side="1">Clic</button><button class="btn" data-h="click" data-side="2">Clic</button>
-            <span>Impulsions</span><button class="btn" data-h="pulse" data-side="1">Pulse</button><button class="btn" data-h="pulse" data-side="2">Pulse</button>
-            <span>Son</span><button class="btn" data-h="tone" data-side="1">Son</button><button class="btn" data-h="tone" data-side="2">Son</button>
+            <span></span><strong>Left</strong><strong>Right</strong>
+            <span>Tick</span><button class="btn" data-h="tick" data-side="1">Tick</button><button class="btn" data-h="tick" data-side="2">Tick</button>
+            <span>Click</span><button class="btn" data-h="click" data-side="1">Click</button><button class="btn" data-h="click" data-side="2">Click</button>
+            <span>Pulses</span><button class="btn" data-h="pulse" data-side="1">Pulse</button><button class="btn" data-h="pulse" data-side="2">Pulse</button>
+            <span>Tone</span><button class="btn" data-h="tone" data-side="1">Tone</button><button class="btn" data-h="tone" data-side="2">Tone</button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Données brutes -->
+    <!-- Raw data -->
     <section class="panel" id="tab-raw">
       <div class="cards">
         <div class="card wide">
           <h2>Interfaces</h2>
-          <table id="devTable"><thead><tr><th>#</th><th>PID</th><th>Interface</th><th>État</th></tr></thead><tbody></tbody></table>
+          <table id="devTable"><thead><tr><th>#</th><th>PID</th><th>Interface</th><th>State</th></tr></thead><tbody></tbody></table>
           <p class="muted" id="rateLine">—</p>
         </div>
         <div class="card wide">
-          <h2>Boutons actifs</h2>
+          <h2>Pressed buttons</h2>
           <p id="bitsLine" class="mono">—</p>
         </div>
         <div class="card wide">
-          <h2>Derniers rapports</h2>
+          <h2>Latest reports</h2>
           <pre id="hexDump" class="mono">—</pre>
         </div>
       </div>
     </section>
   </main>
 
-  <footer>Steam Controller 2026 · protocole d'après SDL (Valve) · dessin sc-controller (GPL-2.0)</footer>
+  <footer>Steam Controller 2026 · protocol from SDL (Valve) · artwork from sc-controller (GPL-2.0)</footer>
 
   <script src="app.js"></script>
 </body>

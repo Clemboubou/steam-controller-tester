@@ -1,5 +1,5 @@
-// Sonde lecture seule : ouvre les slots manette du Puck, coupe le lizard mode
-// (ID_SET_SETTINGS_VALUES, comme SDL), écoute 4 s et résume ce qui arrive.
+// Probe: opens the Puck's controller slots, turns lizard mode off
+// (ID_SET_SETTINGS_VALUES, like SDL), listens for 4 s and summarizes what arrives.
 import HID from "node-hid";
 
 const VID = 0x28de;
@@ -11,7 +11,7 @@ function lizardOff() {
   const buf = new Array(64).fill(0);
   buf[0] = 0x01; // report ID
   buf[1] = 0x87; // ID_SET_SETTINGS_VALUES
-  buf[2] = 6; // 2 réglages x 3 octets
+  buf[2] = 6; // 2 settings x 3 bytes
   buf[3] = 9; // SETTING_LIZARD_MODE
   buf[4] = 0; buf[5] = 0; // LIZARD_MODE_OFF
   buf[6] = 48; // SETTING_IMU_MODE

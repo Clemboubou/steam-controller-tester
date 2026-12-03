@@ -1,0 +1,4 @@
+# Lets your user read the Steam Controller (Valve, 28de) without root,
+# for both the browser (WebHID) and the local bridge (node-hid).
+# Install: sudo cp 70-steam-controller.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+KERNEL=="hidraw*", ATTRS{idVendor}=="28de", MODE="0660", TAG+="uaccess"

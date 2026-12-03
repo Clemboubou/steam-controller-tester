@@ -1,7 +1,7 @@
 {
   "name": "steam-controller-tester",
   "version": "1.0.0",
-  "description": "Testeur local pour la Steam Controller (2026) : boutons, sticks, drift, pavés tactiles, gyroscope et vibration, dans n'importe quel navigateur.",
+  "description": "Test the Steam Controller (2026) in your browser: buttons, sticks, drift, trackpads, gyroscope and vibration. WebHID online, or a local node-hid bridge for any browser.",
   "main": "server.mjs",
   "scripts": {
     "start": "node server.mjs --open"
@@ -21,5 +21,10 @@
   },
   "devDependencies": {
     "playwright": "1.60"
+  },
+  "homepage": "https://clemboubou.github.io/steam-controller-tester/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Clemboubou/steam-controller-tester.git"
   }
 }

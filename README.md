@@ -1,31 +1,44 @@
-# Testeur Steam Controller (2026)
+# Steam Controller Tester (2026)
 
-Une page locale pour tester la nouvelle **Steam Controller de Valve (2026)** : boutons, sticks, drift, pavés tactiles, gyroscope et vibration.
+Test the new **Valve Steam Controller (2026)** in your browser: buttons, sticks, stick drift, trackpads, gyroscope and vibration.
 
-![Aperçu](docs/apercu.png)
+**▶ Try it online: https://clemboubou.github.io/steam-controller-tester/**
 
-*Aperçu en mode démo (`?demo`), avec des données simulées.*
+![Preview](docs/preview.png)
 
-## Pourquoi un petit serveur local ?
+*Preview in demo mode (`?demo`), with simulated data.*
 
-La Steam Controller n'est pas une manette classique : l'API Gamepad du navigateur ne voit ni les pavés tactiles, ni les capteurs de toucher, ni les boutons arrière, ni le gyroscope. WebHID pourrait la lire, mais seulement dans Chrome ou Edge.
+## Why a dedicated tester?
 
-Ici, un petit programme Node (`server.mjs`) lit la manette en HID brut avec [node-hid](https://github.com/node-hid/node-hid), puis relaie les données à la page par WebSocket. **La page fonctionne dans n'importe quel navigateur, Firefox compris.**
+The Steam Controller is not a regular gamepad. The browser's Gamepad API sees none of its trackpads, touch sensors, back buttons or gyroscope, and most of the time it does not see the controller at all.
 
-## Ce qu'on peut tester
+This tester reads the controller's raw HID reports instead, so you get every input.
 
-| Onglet | Contenu |
+## What you can test
+
+| Tab | What it shows |
 | --- | --- |
-| Boutons et sticks | Tous les boutons sur un schéma de la manette, dont L4, L5, R4 et R5, le toucher des sticks et des poignées, et les gâchettes analogiques |
-| Drift du stick | Écart au repos, mesuré seulement quand le pouce ne touche pas le stick, avec un zoom ×5 |
-| Pavés tactiles | Position, trace, pression et clic |
-| Gyroscope | Manette en 3D qui suit les mouvements, vitesses en °/s |
-| Vibration | Les deux moteurs, et des tics, clics, impulsions et sons sur chaque pavé |
-| Données brutes | Interfaces HID, cadence, boutons actifs et octets reçus |
+| Buttons & sticks | Every button on a diagram of the controller, including the L4, L5, R4 and R5 back buttons, stick and grip touch sensors, and analog triggers |
+| Stick drift | Offset at rest, measured only while your thumb is off the stick (capacitive sensor), with a ×5 zoom |
+| Trackpads | Touch position, trail, pressure and click |
+| Gyroscope | A 3D controller that follows your movements, plus speeds in °/s |
+| Vibration | Both rumble motors, and tick, click, pulse and tone haptics on each trackpad |
+| Raw data | HID interfaces, report rate, pressed buttons and raw bytes |
 
-## Installation
+## Use it online (Chrome, Edge, Opera)
 
-Il faut [Node.js](https://nodejs.org) 18 ou plus récent.
+1. Open https://clemboubou.github.io/steam-controller-tester/ in **Chrome, Edge or Opera on a computer**.
+2. Plug in the Puck or the USB-C cable.
+3. Click **Connect controller**, pick your Steam Controller, then click **Connect**.
+4. Turn the controller on with the Steam button.
+
+Nothing to install. The page uses [WebHID](https://developer.mozilla.org/en-US/docs/Web/API/WebHID_API), which only Chromium-based desktop browsers support. Your browser remembers the permission for next time.
+
+## Run it locally (any browser)
+
+For **Firefox, Safari** or any other browser, run the small local bridge. It reads the controller with [node-hid](https://github.com/node-hid/node-hid) and streams it to the page over WebSocket.
+
+You need [Node.js](https://nodejs.org) 18 or newer.
 
 ```
 git clone https://github.com/Clemboubou/steam-controller-tester.git
@@ -34,42 +47,60 @@ npm install --omit=dev
 npm start
 ```
 
-Sous Windows, vous pouvez aussi double-cliquer sur `Lancer.bat`. La page s'ouvre sur http://127.0.0.1:8765.
+On Windows, you can also double-click `Start.bat`. The page opens at http://127.0.0.1:8765.
 
-Ensuite, allumez la manette avec le bouton Steam.
+The bridge only listens on `127.0.0.1` and refuses WebSocket connections from other websites.
 
-## Matériel pris en charge
+## Supported hardware
 
-| Branchement | VID:PID | État |
+| Connection | VID:PID | Status |
 | --- | --- | --- |
-| Puck (dongle sans fil) | `28DE:1304` | Testé sous Windows 11 |
-| Câble USB-C | `28DE:1302` | Pris en charge, pas encore testé |
-| Dongle Nereid | `28DE:1305` | Pris en charge, pas encore testé |
+| Puck (wireless dongle) | `28DE:1304` | Tested on Windows 11, online and locally |
+| USB-C cable | `28DE:1302` | Supported, not tested yet |
+| Nereid dongle | `28DE:1305` | Supported, not tested yet |
+| Bluetooth | `28DE:1303` | Supported if your OS exposes it as a HID device, not tested yet |
 
-La Steam Controller de 2015 n'est pas prise en charge.
+The original 2015 Steam Controller is not supported.
 
-Steam peut rester ouvert : la lecture fonctionne en parallèle.
+## Platforms
 
-## Fonctionnement
+- **Windows:** works out of the box. Steam can stay open: the tester reads the controller alongside it.
+- **macOS:** should work out of the box (not tested yet).
+- **Linux:** your user needs access to `hidraw`. If Steam is installed, its udev rules usually cover it. Otherwise, install the rule in [`linux/70-steam-controller.rules`](linux/70-steam-controller.rules):
 
-Le protocole vient du pilote officiel de Valve dans SDL ([`SDL_hidapi_steam_triton.c`](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_steam_triton.c) et [`controller_structs.h`](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/steam/controller_structs.h)).
+  ```
+  sudo cp linux/70-steam-controller.rules /etc/udev/rules.d/
+  sudo udevadm control --reload && sudo udevadm trigger
+  ```
 
-- **Lizard mode :** toutes les 2 secondes, le serveur envoie le rapport de fonctionnalité `0x87`. Il coupe l'émulation clavier et souris, et active le gyroscope. Quand le serveur s'arrête, la manette repasse d'elle-même en lizard mode.
-- **État de la manette :** les rapports `0x42`, `0x45` et `0x47` font environ 260 par seconde. Ils contiennent les boutons sur 32 bits, les gâchettes, les sticks, les pavés avec la pression, l'accéléromètre et le gyroscope.
-- **Batterie :** rapport `0x43`.
-- **Vibration :** rapport de sortie `0x80`, renvoyé toutes les 40 ms, car la manette coupe d'elle-même au bout d'environ 50 ms.
-- **Haptique des pavés :** rapports de sortie `0x81` à `0x83`.
+If nothing moves, quit Steam completely and try again.
 
-Le serveur n'écoute que sur `127.0.0.1` et refuse les connexions WebSocket venant d'autres sites.
+## How it works
 
-## Crédits
+The protocol comes from Valve's own driver in SDL ([`SDL_hidapi_steam_triton.c`](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_steam_triton.c) and [`controller_structs.h`](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/steam/controller_structs.h)).
 
-- Dessin de la manette : [sc-controller-cc](https://github.com/Patola/sc-controller-cc) (`images/controller-images/sc2.svg`, GPL-2.0), couleurs adaptées.
-- Icônes : [Lucide](https://lucide.dev) (licence ISC).
-- Protocole : [SDL](https://github.com/libsdl-org/SDL) (licence zlib).
+- **Lizard mode:** every 2 seconds, the tester sends feature report `0x87`. It turns off the keyboard and mouse emulation and enables raw gyroscope data. When the tester stops, the controller switches lizard mode back on by itself.
+- **Controller state:** reports `0x42`, `0x45` and `0x47`, about 260 per second. They carry the 32-bit button mask, triggers, sticks, trackpads with pressure, accelerometer and gyroscope.
+- **Battery:** report `0x43`.
+- **Rumble:** output report `0x80`, resent every 40 ms because the controller stops on its own after about 50 ms.
+- **Trackpad haptics:** output reports `0x81` to `0x83`.
 
-## Licence
+On the Puck, each of the four controller slots is a separate HID interface. The tester opens all of them and follows the one that streams data.
 
-GPL-2.0, à cause du dessin repris de sc-controller. Voir [LICENSE](LICENSE).
+## Development
 
-Ce projet n'est ni affilié à Valve, ni approuvé par Valve. « Steam » et « Steam Controller » sont des marques de Valve Corporation.
+- `?demo` shows the interface with simulated data, without a controller.
+- `?webhid` forces WebHID mode when the page is served by the local bridge.
+- `tools/` holds the scripts used during development: a HID probe, a report dump and screenshot helpers.
+
+## Credits
+
+- Controller artwork: [sc-controller-cc](https://github.com/Patola/sc-controller-cc) (`images/controller-images/sc2.svg`, GPL-2.0), colors adapted.
+- Icons: [Lucide](https://lucide.dev) (ISC license).
+- Protocol: [SDL](https://github.com/libsdl-org/SDL) (zlib license).
+
+## License
+
+GPL-2.0, because of the artwork taken from sc-controller. See [LICENSE](LICENSE).
+
+This project is not affiliated with or endorsed by Valve. "Steam" and "Steam Controller" are trademarks of Valve Corporation.

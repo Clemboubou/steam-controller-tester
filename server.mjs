@@ -1,7 +1,7 @@
-// Pont local entre la Steam Controller (2026) et la page web.
-// Lit la manette en HID brut (node-hid), coupe le « lizard mode » comme le fait
-// SDL (SDL_hidapi_steam_triton.c), et relaie les rapports à la page par WebSocket.
-// Fonctionne dans n'importe quel navigateur, Firefox compris.
+// Local bridge between the Steam Controller (2026) and the web page.
+// Reads the controller as raw HID (node-hid), turns "lizard mode" off the way
+// SDL does (SDL_hidapi_steam_triton.c), and relays reports to the page over WebSocket.
+// Works in any browser, Firefox included.
 
 import http from "node:http";
 import { readFile } from "node:fs/promises";
@@ -16,11 +16,11 @@ const HOST = "127.0.0.1";
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "public");
 
 const VALVE = 0x28de;
-// 0x1302 câble USB-C, 0x1303 Bluetooth, 0x1304 Puck (Proteus), 0x1305 dongle Nereid
+// 0x1302 USB-C cable, 0x1303 Bluetooth, 0x1304 Puck (Proteus), 0x1305 Nereid dongle
 const TRITON_PIDS = new Set([0x1302, 0x1303, 0x1304, 0x1305]);
 const STATE_IDS = new Set([0x42, 0x45, 0x47]);
 
-// ---------- Rapports envoyés à la manette (d'après SDL controller_structs.h) ----------
+// ---------- Reports sent to the controller (from SDL controller_structs.h) ----------
 
 const ID_SET_SETTINGS_VALUES = 0x87;
 const SETTING_LIZARD_MODE = 9;
@@ -31,7 +31,7 @@ function settingsReport() {
   const buf = new Array(64).fill(0);
   buf[0] = 0x01; // report ID
   buf[1] = ID_SET_SETTINGS_VALUES;
-  buf[2] = 6; // deux réglages de 3 octets
+  buf[2] = 6; // two 3-byte settings
   buf[3] = SETTING_LIZARD_MODE;
   buf[4] = 0; // LIZARD_MODE_OFF (u16 LE)
   buf[5] = 0;
@@ -46,40 +46,40 @@ const i8 = (v) => (v < 0 ? 256 + v : v) & 0xff;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v) || 0)));
 
 function rumbleReport(low, high) {
-  // ID_OUT_REPORT_HAPTIC_RUMBLE : type u8, intensity u16, left{speed u16, gain i8}, right{...}
+  // ID_OUT_REPORT_HAPTIC_RUMBLE: type u8, intensity u16, left{speed u16, gain i8}, right{...}
   return [0x80, 0, ...u16(0), ...u16(low), 0, ...u16(high), 0];
 }
 
 function pulseReport(side, onUs, offUs, repeat) {
-  // ID_OUT_REPORT_HAPTIC_PULSE : side u8, on_us u16, off_us u16, repeat_count u16
+  // ID_OUT_REPORT_HAPTIC_PULSE: side u8, on_us u16, off_us u16, repeat_count u16
   return [0x81, side, ...u16(onUs), ...u16(offUs), ...u16(repeat)];
 }
 
 function commandReport(side, command, gainDb) {
-  // ID_OUT_REPORT_HAPTIC_COMMAND : side u8, command u8 (1 tic, 2 clic...), gain_db i8
+  // ID_OUT_REPORT_HAPTIC_COMMAND: side u8, command u8 (1 tick, 2 click...), gain_db i8
   return [0x82, side, command, i8(gainDb)];
 }
 
 function toneReport(side, gainDb, freq, durMs, lfoFreq, lfoDepth) {
-  // ID_OUT_REPORT_HAPTIC_LFO_TONE : side, gain_db, frequency u16, duration_ms u16, lfo_freq u16, lfo_depth u8
+  // ID_OUT_REPORT_HAPTIC_LFO_TONE: side, gain_db, frequency u16, duration_ms u16, lfo_freq u16, lfo_depth u8
   return [0x83, side, i8(gainDb), ...u16(freq), ...u16(durMs), ...u16(lfoFreq), lfoDepth];
 }
 
-// ---------- Gestion des interfaces HID ----------
+// ---------- HID interfaces ----------
 
-const clients = new Set(); // pages connectées
+const clients = new Set(); // connected pages
 const devices = new Map(); // path -> { hid, info, slot, active, lastState, err }
 let nextSlot = 1;
 
-// Tous les appels HID sont asynchrones (HIDAsync) : un emplacement du Puck sans
-// manette peut bloquer plusieurs secondes et ne doit pas figer le serveur.
+// Every HID call is asynchronous (HIDAsync): a Puck slot with no controller
+// can block for seconds and must not freeze the server.
 async function candidates() {
   return (await HID.devicesAsync()).filter(
     (d) =>
       d.vendorId === VALVE &&
       TRITON_PIDS.has(d.productId) &&
       d.usagePage === 0xff00 &&
-      d.usage !== 0x0002 // interface « pogo pin » du Puck : jamais utile
+      d.usage !== 0x0002 // the Puck's "pogo pin" interface: never useful
   );
 }
 
@@ -104,7 +104,7 @@ async function scan() {
       hid.on("error", () => closeDevice(info.path));
       heartbeat(entry);
     } catch (e) {
-      // Interface déjà prise ou indisponible : on réessaiera au prochain passage.
+      // Interface busy or unavailable: retry on the next scan.
     }
   }
   for (const path of devices.keys()) {
@@ -127,8 +127,8 @@ async function heartbeat(entry) {
     await entry.hid.sendFeatureReport(settingsReport());
     entry.err = null;
   } catch (e) {
-    // Normal sur un emplacement du Puck sans manette associée.
-    entry.err = "silencieux";
+    // Expected on a Puck slot with no paired controller.
+    entry.err = "silent";
   }
   entry.busy = false;
 }
@@ -158,12 +158,12 @@ function activeDevices() {
 function writeAll(report) {
   for (const d of activeDevices()) {
     d.hid.write(report).catch(() => {
-      d.err = "écriture refusée";
+      d.err = "write refused";
     });
   }
 }
 
-// La manette coupe la vibration au bout d'environ 50 ms : SDL la renvoie toutes les 40 ms.
+// The controller stops rumbling after about 50 ms, so SDL resends it every 40 ms.
 let rumble = { low: 0, high: 0, until: 0 };
 setInterval(() => {
   if (!rumble.low && !rumble.high) return;
@@ -179,10 +179,11 @@ setInterval(scan, 1500);
 setInterval(() => devices.forEach(heartbeat), 2000);
 scan();
 
-// ---------- Steam ouvert ? ----------
+// ---------- Is Steam running? ----------
 
 let steamRunning = false;
 function checkSteam() {
+  if (process.platform !== "win32") return;
   execFile("tasklist", ["/FI", "IMAGENAME eq steam.exe", "/NH"], { windowsHide: true }, (err, out) => {
     steamRunning = !err && /steam\.exe/i.test(out);
   });
@@ -190,7 +191,7 @@ function checkSteam() {
 setInterval(checkSteam, 5000);
 checkSteam();
 
-// ---------- Serveur web + WebSocket ----------
+// ---------- Web server + WebSocket ----------
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -222,7 +223,7 @@ const server = http.createServer(async (req, res) => {
 const wss = new WebSocketServer({ server, path: "/ws" });
 
 wss.on("connection", (ws, req) => {
-  // N'accepte que la page servie par ce pont.
+  // Only accept the page served by this bridge.
   const origin = req.headers.origin || "";
   if (origin && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) {
     ws.close();
@@ -286,18 +287,23 @@ setInterval(() => {
 }, 1000);
 
 server.listen(PORT, HOST, () => {
-  console.log(`Testeur Steam Controller : http://${HOST}:${PORT}`);
-  console.log("Laisse cette fenêtre ouverte. Ferme-la pour arrêter.");
-  if (process.argv.includes("--open")) {
-    execFile("cmd", ["/c", "start", "", `http://${HOST}:${PORT}`], { windowsHide: true });
-  }
+  const url = `http://${HOST}:${PORT}`;
+  console.log(`Steam Controller Tester: ${url}`);
+  console.log("Keep this window open. Close it to stop.");
+  if (process.argv.includes("--open")) openBrowser(url);
 });
+
+function openBrowser(url) {
+  const [cmd, args] =
+    process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
+  execFile(cmd, args, { windowsHide: true }).on("error", () => {});
+}
 
 function shutdown() {
   try {
     writeAll(rumbleReport(0, 0));
   } catch {}
-  // Sans nouveau message, la manette remet d'elle-même le lizard mode (watchdog).
+  // With no new heartbeat, the controller turns lizard mode back on by itself (watchdog).
   for (const path of [...devices.keys()]) closeDevice(path);
   process.exit(0);
 }

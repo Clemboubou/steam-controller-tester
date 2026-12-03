@@ -50,7 +50,7 @@ body {
   }
 }
 
-/* Onglets */
+/* Tabs */
 .tabs {
   display: flex;
   gap: 4px;
@@ -83,7 +83,7 @@ body {
   border-color: rgba(63, 182, 232, 0.35);
 }
 
-/* En-tête */
+/* Header */
 header {
   display: flex;
   flex-direction: column;
@@ -151,7 +151,7 @@ main {
   display: block;
 }
 
-/* Manette */
+/* Controller */
 .controller {
   width: min(760px, 100%);
   margin: 0 auto;
@@ -278,7 +278,7 @@ main {
   margin-top: 10px;
 }
 
-/* Deux colonnes */
+/* Two columns */
 .duo {
   display: flex;
   gap: 40px;
@@ -415,7 +415,7 @@ canvas {
   margin-top: 10px;
 }
 
-/* Cartes */
+/* Cards */
 .cards {
   display: flex;
   gap: 24px;
@@ -508,4 +508,13 @@ footer {
   padding: 20px;
   color: #5f626a;
   font-size: 13px;
+}
+
+.btn.big {
+  margin-top: 14px;
+  padding: 12px 26px;
+  font-size: 17px;
+}
+.hint a {
+  color: var(--accent);
 }
