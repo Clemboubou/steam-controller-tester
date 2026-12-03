@@ -1,0 +1,25 @@
+{
+  "name": "steam-controller-tester",
+  "version": "1.0.0",
+  "description": "Testeur local pour la Steam Controller (2026) : boutons, sticks, drift, pavés tactiles, gyroscope et vibration, dans n'importe quel navigateur.",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs --open"
+  },
+  "keywords": [
+    "steam-controller",
+    "hid",
+    "gamepad",
+    "tester",
+    "valve"
+  ],
+  "license": "GPL-2.0-only",
+  "type": "module",
+  "dependencies": {
+    "node-hid": "^3.4.0",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "playwright": "1.60"
+  }
+}
