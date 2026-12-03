@@ -49,13 +49,15 @@ npm start
 
 On Windows, you can also double-click `Start.bat`. The page opens at http://127.0.0.1:8765.
 
+While the helper runs, the online page also works in Firefox and Safari: it connects to the helper automatically.
+
 The bridge only listens on `127.0.0.1` and refuses WebSocket connections from other websites.
 
 ## Supported hardware
 
 | Connection | VID:PID | Status |
 | --- | --- | --- |
-| Puck (wireless dongle) | `28DE:1304` | Tested on Windows 11, online and locally |
+| Puck (wireless dongle) | `28DE:1304` | Tested on Windows 11: online in Chromium, and in Firefox through the local helper |
 | USB-C cable | `28DE:1302` | Supported, not tested yet |
 | Nereid dongle | `28DE:1305` | Supported, not tested yet |
 | Bluetooth | `28DE:1303` | Supported if your OS exposes it as a HID device, not tested yet |
