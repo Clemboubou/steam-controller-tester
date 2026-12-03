@@ -223,9 +223,9 @@ const server = http.createServer(async (req, res) => {
 const wss = new WebSocketServer({ server, path: "/ws" });
 
 wss.on("connection", (ws, req) => {
-  // Only accept the page served by this bridge.
+  // Only accept the page served by this bridge, or the online version (for browsers without WebHID).
   const origin = req.headers.origin || "";
-  if (origin && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) {
+  if (origin && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin) && origin !== "https://clemboubou.github.io") {
     ws.close();
     return;
   }

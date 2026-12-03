@@ -90,13 +90,15 @@ const TRITON_PIDS = [0x1302, 0x1303, 0x1304, 0x1305];
 const STATE_IDS = [0x42, 0x45, 0x47];
 const params = new URLSearchParams(location.search);
 const isLocalHost = ["127.0.0.1", "localhost"].includes(location.hostname);
+// Online without WebHID (Firefox, Safari): fall back to the local bridge if it runs.
 let mode = params.has("demo")
   ? "demo"
   : isLocalHost && !params.has("webhid")
     ? "bridge"
     : "hid" in navigator
       ? "webhid"
-      : "unsupported";
+      : "remote";
+const BRIDGE_URL = isLocalHost ? `ws://${location.host}/ws` : "ws://127.0.0.1:8765/ws";
 
 function record(slot, id, dv) {
   const bytes = new Uint8Array(dv.byteLength + 1);
@@ -110,14 +112,19 @@ function record(slot, id, dv) {
 
 let ws = null;
 function connectBridge() {
-  ws = new WebSocket(`ws://${location.host}/ws`);
+  try {
+    ws = new WebSocket(BRIDGE_URL);
+  } catch {
+    setTimeout(connectBridge, 3000);
+    return;
+  }
   ws.binaryType = "arraybuffer";
   ws.onopen = () => {
     connected = true;
   };
   ws.onclose = () => {
     connected = false;
-    setTimeout(connectBridge, 1500);
+    setTimeout(connectBridge, mode === "remote" ? 3000 : 1500);
   };
   ws.onmessage = (ev) => {
     if (typeof ev.data === "string") {
@@ -608,12 +615,13 @@ function drawStatus() {
   active = performance.now() - lastStateAt < 1500;
   const s = $("status");
   const dev = devicesInfo.find((d) => d.slot === primarySlot);
-  const ok = connected && mode !== "unsupported";
-  if (mode === "unsupported") {
+  const ok = connected;
+  if (mode === "remote" && !connected) {
     s.className = "status off";
-    $("statusText").textContent = "Browser not supported";
+    $("statusText").textContent = "This browser needs the local helper";
     $("waitText").innerHTML =
-      'This browser cannot read the controller. Use Chrome, Edge or Opera on a computer,<br>or the <a href="https://github.com/Clemboubou/steam-controller-tester#run-it-locally-any-browser">local version</a> (works in Firefox).';
+      'Firefox and Safari cannot read a controller from a website.<br>' +
+      'Use <strong>Chrome, Edge or Opera</strong>, or run the <a href="https://github.com/Clemboubou/steam-controller-tester#run-it-locally-any-browser">small local helper</a>: this page connects to it automatically.';
   } else if (!connected) {
     s.className = "status off";
     $("statusText").textContent = "Bridge stopped";
@@ -689,6 +697,6 @@ function demo() {
 
 buildController();
 if (mode === "demo") demo();
-else if (mode === "bridge") connectBridge();
+else if (mode === "bridge" || mode === "remote") connectBridge();
 else if (mode === "webhid") startWebHid();
 requestAnimationFrame(frame);
