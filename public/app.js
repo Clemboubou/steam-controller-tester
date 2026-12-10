@@ -7,9 +7,11 @@
 
 const B = {
   A: 0x00000001, B: 0x00000002, X: 0x00000004, Y: 0x00000008,
-  QAM: 0x00000010, R3: 0x00000020, VIEW: 0x00000040, R4: 0x00000080,
+  // SDL calls 0x40 "VIEW" and 0x4000 "MENU", but maps them to START and BACK: on the controller,
+  // 0x40 is the right button (Menu, ≡) and 0x4000 the left one (View, ⧉).
+  QAM: 0x00000010, R3: 0x00000020, MENU: 0x00000040, R4: 0x00000080,
   R5: 0x00000100, R1: 0x00000200, DOWN: 0x00000400, RIGHT: 0x00000800,
-  LEFT: 0x00001000, UP: 0x00002000, MENU: 0x00004000, L3: 0x00008000,
+  LEFT: 0x00001000, UP: 0x00002000, VIEW: 0x00004000, L3: 0x00008000,
   STEAM: 0x00010000, L4: 0x00020000, L5: 0x00040000, L1: 0x00080000,
   RSTICK_TOUCH: 0x00100000, RPAD_TOUCH: 0x00200000, RPAD_CLICK: 0x00400000, R2_CLICK: 0x00800000,
   LSTICK_TOUCH: 0x01000000, LPAD_TOUCH: 0x02000000, LPAD_CLICK: 0x04000000, L2_CLICK: 0x08000000,
@@ -24,12 +26,14 @@ const st = {
   lt: 0, rt: 0,
   lx: 0, ly: 0, rx: 0, ry: 0,
   lpx: 0.5, lpy: 0.5, lpp: 0, rpx: 0.5, rpy: 0.5, rpp: 0,
-  gyro: [0, 0, 0], // °/s, SDL axes (pitch, yaw, roll)
-  accel: [0, 0, 0], // g
+  gyro: [0, 0, 0], // °/s: pitch (front up +), yaw (right +), roll (right side down +)
+  accel: [0, 0, 0], // g, device axes
+  // Device axes (measured): X to the right, Y toward the triggers, Z out of the face.
   battery: null,
   seq: 0,
 };
 
+const fusion = { q: [1, 0, 0, 0], ref: null, bias: [0, 0, 0], still: 0, t: 0, ts16: null, ts32: null };
 let connected = false; // WebSocket bridge
 let active = false; // controller is sending its state
 let lastStateAt = -Infinity;
@@ -70,9 +74,23 @@ function decode(slot, id, dv) {
     const ax = dv.getInt16(33, true), ay = dv.getInt16(35, true), az = dv.getInt16(37, true);
     const gx = dv.getInt16(39, true), gy = dv.getInt16(41, true), gz = dv.getInt16(43, true);
     const G = 2000 / 32768;
-    st.gyro = [gx * G, gz * G, -gy * G];
     const A = 2 / 32768;
-    st.accel = [ax * A, az * A, -ay * A];
+    const rawGyro = [gx * G, gy * G, gz * G];
+    st.accel = [ax * A, ay * A, az * A];
+    st.gyro = [rawGyro[0] - fusion.bias[0], -(rawGyro[2] - fusion.bias[2]), rawGyro[1] - fusion.bias[1]];
+
+    // Time between IMU samples, from the controller's own clock.
+    let dt = 0;
+    if (id === 0x47) {
+      const ts = dv.getUint16(31, true); // units of 32 µs
+      if (fusion.ts16 !== null) dt = ((ts - fusion.ts16) & 0xffff) * 32e-6;
+      fusion.ts16 = ts;
+    } else {
+      const ts = dv.getUint32(29, true); // µs
+      if (fusion.ts32 !== null) dt = ((ts - fusion.ts32) >>> 0) * 1e-6;
+      fusion.ts32 = ts;
+    }
+    if (dt > 0 && dt < 0.05) fuse(rawGyro, st.accel, dt);
   } else if (id === 0x43 && dv.byteLength >= 2) {
     st.battery = { state: dv.getUint8(0), level: dv.getUint8(1) };
   }
@@ -541,23 +559,59 @@ function drawPad(side) {
 }
 
 // ---------- Gyroscope ----------
+// Orientation from a Mahony filter: the gyroscope turns the controller, the accelerometer
+// pulls pitch and roll back toward gravity so they do not drift. Yaw has no reference and
+// drifts slowly; "Recenter" resets it. Gyro bias is learned while the controller is still.
 
-const orient = { pitch: 0, yaw: 0, roll: 0 };
-let lastGyroT = performance.now();
-$("recenter").addEventListener("click", () => Object.assign(orient, { pitch: 0, yaw: 0, roll: 0 }));
+function fuse(g, a, dt) {
+  const D = Math.PI / 180;
+  const f = fusion;
+  const mag = Math.hypot(a[0], a[1], a[2]);
+  const moving = Math.hypot(g[0] - f.bias[0], g[1] - f.bias[1], g[2] - f.bias[2]);
+  f.still = moving < 3 && Math.abs(mag - 1) < 0.05 ? f.still + dt : 0;
+  if (f.still > 0.5) for (let i = 0; i < 3; i++) f.bias[i] += (g[i] - f.bias[i]) * Math.min(1, dt * 2);
 
-function stepGyro() {
-  const now = performance.now();
-  const dt = Math.min(0.1, (now - lastGyroT) / 1000);
-  lastGyroT = now;
-  const dz = (v) => (Math.abs(v) < 0.6 ? 0 : v); // small deadzone against drift
-  orient.pitch += dz(st.gyro[0]) * dt;
-  orient.yaw += dz(st.gyro[1]) * dt;
-  orient.roll += dz(st.gyro[2]) * dt;
+  let wx = (g[0] - f.bias[0]) * D, wy = (g[1] - f.bias[1]) * D, wz = (g[2] - f.bias[2]) * D;
+  let [qw, qx, qy, qz] = f.q;
+  if (mag > 0.7 && mag < 1.3) {
+    const ax = a[0] / mag, ay = a[1] / mag, az = a[2] / mag;
+    // "Up" as the current orientation predicts it, in device axes.
+    const vx = 2 * (qx * qz - qw * qy), vy = 2 * (qw * qx + qy * qz), vz = qw * qw - qx * qx - qy * qy + qz * qz;
+    const kp = f.t < 1 ? 10 : 1.5; // converge fast at start, then trust the gyro
+    wx += kp * (ay * vz - az * vy);
+    wy += kp * (az * vx - ax * vz);
+    wz += kp * (ax * vy - ay * vx);
+  }
+  const h = 0.5 * dt;
+  const nw = qw + h * (-qx * wx - qy * wy - qz * wz);
+  const nx = qx + h * (qw * wx + qy * wz - qz * wy);
+  const ny = qy + h * (qw * wy - qx * wz + qz * wx);
+  const nz = qz + h * (qw * wz + qx * wy - qy * wx);
+  const n = Math.hypot(nw, nx, ny, nz);
+  f.q = [nw / n, nx / n, ny / n, nz / n];
+  f.t += dt;
+  if (!f.ref && f.t > 1) f.ref = f.q.slice();
 }
 
+function rotation([w, x, y, z]) {
+  return [
+    [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+    [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+    [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+  ];
+}
+
+$("recenter").addEventListener("click", () => (fusion.ref = fusion.q.slice()));
+
 function drawGyro() {
-  $("slab").style.transform = `rotateX(${orient.pitch.toFixed(1)}deg) rotateY(${(-orient.yaw).toFixed(1)}deg) rotateZ(${(-orient.roll).toFixed(1)}deg)`;
+  // Rotation since the reference pose, shown with the reference pose facing the viewer
+  // (device X → screen right, Y → screen up, Z → toward the viewer).
+  const R = rotation(fusion.q);
+  const Rr = rotation(fusion.ref || fusion.q);
+  const rel = [0, 1, 2].map((i) => [0, 1, 2].map((j) => Rr[0][i] * R[0][j] + Rr[1][i] * R[1][j] + Rr[2][i] * R[2][j]));
+  const s = [1, -1, 1]; // CSS y points down
+  const m = (i, j) => (s[i] * s[j] * rel[i][j]).toFixed(5);
+  $("slab").style.transform = `matrix3d(${m(0, 0)},${m(1, 0)},${m(2, 0)},0,${m(0, 1)},${m(1, 1)},${m(2, 1)},0,${m(0, 2)},${m(1, 2)},${m(2, 2)},0,0,0,0,1)`;
   ["gX", "gY", "gZ"].forEach((id, i) => {
     const v = st.gyro[i];
     const n = Math.max(-1, Math.min(1, v / 360));
@@ -658,7 +712,6 @@ setInterval(() => {
 // ---------- Render loop ----------
 
 function frame() {
-  stepGyro();
   drawStatus();
   if (tab === "buttons") drawController();
   if (tab === "drift") (drawDrift("L"), drawDrift("R"));
@@ -692,6 +745,8 @@ function demo() {
     st.lpy = 0.5 + Math.sin(t * 2) * 0.3;
     st.lpp = 0.4;
     st.gyro = [Math.sin(t) * 40, 25, 0];
+    fusion.t = Math.max(fusion.t, 1.1);
+    fuse([Math.sin(t) * 40, 0, -25], [0, 0, 1], 0.004);
   }, 4);
 }
 
