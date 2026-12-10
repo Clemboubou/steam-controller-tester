@@ -343,69 +343,48 @@ canvas {
   cursor: pointer;
 }
 
-/* Gyroscope */
+/* Gyroscope: the controller is a stack of its own silhouette (for thickness), on a floor,
+   seen from the front and a little above, like a controller lying on a desk. */
 .scene {
-  height: 340px;
+  height: 440px;
   display: flex;
   align-items: center;
   justify-content: center;
-  perspective: 900px;
+  perspective: 1100px;
+  overflow: hidden;
+}
+.cam {
+  position: relative;
+  width: 440px;
+  height: 345px;
+  transform-style: preserve-3d;
+  transform: rotateX(-38deg);
+}
+.floor {
+  position: absolute;
+  left: -150px;
+  top: -150px;
+  width: 740px;
+  height: 645px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(63, 182, 232, 0.1), rgba(63, 182, 232, 0.03) 70%, transparent);
+  transform: translateY(185px) rotateX(90deg);
 }
 .slab {
-  --w: 340px;
-  --h: 260px;
-  --d: 40px;
-  position: relative;
-  width: var(--w);
-  height: var(--h);
+  position: absolute;
+  inset: 0;
   transform-style: preserve-3d;
 }
-.face {
+.slab img {
   position: absolute;
-  background: #24272c;
-  border: 1px solid #34383f;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  -webkit-user-drag: none;
+  user-select: none;
 }
-.front,
-.back {
-  width: var(--w);
-  height: var(--h);
-}
-.front {
-  transform: translateZ(calc(var(--d) / 2));
-  background: #1b1d20;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.front img {
-  width: 96%;
-}
-.back {
-  transform: rotateY(180deg) translateZ(calc(var(--d) / 2));
-}
-.top,
-.bottom {
-  width: var(--w);
-  height: var(--d);
-  top: calc(50% - var(--d) / 2);
-}
-.top {
-  transform: rotateX(90deg) translateZ(calc(var(--h) / 2));
-}
-.bottom {
-  transform: rotateX(-90deg) translateZ(calc(var(--h) / 2));
-}
-.left,
-.right {
-  width: var(--d);
-  height: var(--h);
-  left: calc(50% - var(--d) / 2);
-}
-.left {
-  transform: rotateY(-90deg) translateZ(calc(var(--w) / 2));
-}
-.right {
-  transform: rotateY(90deg) translateZ(calc(var(--w) / 2));
+.slab img.side {
+  filter: brightness(0.35);
 }
 .axes {
   display: flex;

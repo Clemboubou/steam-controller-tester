@@ -601,16 +601,42 @@ function rotation([w, x, y, z]) {
   ];
 }
 
+// Heading (rotation around the vertical) of a pose, from where its triggers point,
+// or from where its face points when it is held upright.
+function heading(R) {
+  let fx = R[0][1], fy = R[1][1];
+  if (Math.hypot(fx, fy) < 0.3) (fx = -R[0][2]), (fy = -R[1][2]);
+  return Math.atan2(fx, fy);
+}
 $("recenter").addEventListener("click", () => (fusion.ref = fusion.q.slice()));
 
+// The 3D model: the controller drawing stacked in thin layers to give it thickness.
+(function buildModel() {
+  const slab = $("slab");
+  const LAYERS = 13, STEP = 2.8;
+  for (let i = 0; i < LAYERS; i++) {
+    const img = document.createElement("img");
+    img.src = "sc2.svg";
+    img.alt = "";
+    if (i < LAYERS - 1) img.className = "side";
+    img.style.transform = `translateZ(${((i - (LAYERS - 1) / 2) * STEP).toFixed(1)}px)`;
+    slab.appendChild(img);
+  }
+})();
+
 function drawGyro() {
-  // Rotation since the reference pose, shown with the reference pose facing the viewer
-  // (device X → screen right, Y → screen up, Z → toward the viewer).
+  // World orientation (gravity is real, so lying flat looks flat); only the heading is
+  // taken relative to the reference pose. World: X right, Y away from you, Z up.
+  // Screen (CSS): x right, y down, z toward you. Model: x right, y toward the grips, z out of the face.
   const R = rotation(fusion.q);
-  const Rr = rotation(fusion.ref || fusion.q);
-  const rel = [0, 1, 2].map((i) => [0, 1, 2].map((j) => Rr[0][i] * R[0][j] + Rr[1][i] * R[1][j] + Rr[2][i] * R[2][j]));
-  const s = [1, -1, 1]; // CSS y points down
-  const m = (i, j) => (s[i] * s[j] * rel[i][j]).toFixed(5);
+  const h = heading(rotation(fusion.ref || fusion.q));
+  const c = Math.cos(h), sn = Math.sin(h);
+  const Ry = [[c, -sn, 0], [sn, c, 0], [0, 0, 1]];
+  const W = [[1, 0, 0], [0, 0, -1], [0, -1, 0]]; // world → screen
+  const D = [[1, 0, 0], [0, -1, 0], [0, 0, 1]]; // model ↔ device
+  const mul = (A, B) => A.map((r) => [0, 1, 2].map((j) => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
+  const T = mul(mul(mul(W, Ry), R), D);
+  const m = (i, j) => T[i][j].toFixed(5);
   $("slab").style.transform = `matrix3d(${m(0, 0)},${m(1, 0)},${m(2, 0)},0,${m(0, 1)},${m(1, 1)},${m(2, 1)},0,${m(0, 2)},${m(1, 2)},${m(2, 2)},0,0,0,0,1)`;
   ["gX", "gY", "gZ"].forEach((id, i) => {
     const v = st.gyro[i];

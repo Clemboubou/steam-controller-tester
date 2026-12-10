@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Steam Controller Tester</title>
   <link rel="icon" href="icons/gamepad-2.svg" />
-  <link rel="stylesheet" href="style.css?v=4" />
+  <link rel="stylesheet" href="style.css?v=5" />
 </head>
 <body>
   <nav class="tabs" role="tablist">
@@ -76,7 +76,7 @@
 
     <!-- Gyroscope -->
     <section class="panel" id="tab-gyro">
-      <div class="scene"><div id="slab" class="slab"><div class="face front"><img src="sc2.svg" alt="" /></div><div class="face back"></div><div class="face top"></div><div class="face bottom"></div><div class="face left"></div><div class="face right"></div></div></div>
+      <div class="scene"><div class="cam"><div class="floor"></div><div id="slab" class="slab"></div></div></div>
       <div class="axes">
         <div class="axis"><span>Pitch</span><div class="bar mid"><b id="gX"></b></div><em id="gXv">0</em></div>
         <div class="axis"><span>Yaw</span><div class="bar mid"><b id="gY"></b></div><em id="gYv">0</em></div>
@@ -132,6 +132,6 @@
 
   <footer>Steam Controller 2026 · protocol from SDL (Valve) · artwork from sc-controller (GPL-2.0)</footer>
 
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
